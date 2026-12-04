@@ -1,0 +1,1053 @@
+{
+  "catalogVersion": "1.0.0",
+  "generatedAt": "2026-12-04",
+  "service": {
+    "name": "ECMS6",
+    "version": "1.0.0",
+    "description": "API Express com autenticação JWT/PostgreSQL (schema auth) e métricas do host (CPU, RAM, disco, portas, rede, processos e AWS IMDSv2).",
+    "language": "pt-BR",
+    "runtime": "Node.js",
+    "framework": "Express",
+    "database": "PostgreSQL (schema auth)"
+  },
+  "baseUrl": {
+    "development": "http://localhost:3000",
+    "production": "http://<HOST>:<PORT>",
+    "env": ["HOST", "PORT"]
+  },
+  "conventions": {
+    "contentType": "application/json",
+    "successEnvelope": {
+      "success": true,
+      "note": "O payload varia por rota; campos específicos estão em cada endpoint."
+    },
+    "errorEnvelope": {
+      "success": false,
+      "error": {
+        "code": "CODIGO_DO_ERRO",
+        "message": "Descrição legível.",
+        "details": []
+      }
+    },
+    "authenticationHeader": "Authorization: Bearer <accessToken>",
+    "timestamps": {
+      "unix": "milissegundos desde epoch",
+      "iso": "ISO-8601 em UTC"
+    },
+    "tables": {
+      "users": "auth.users",
+      "refreshTokens": "auth.refresh_tokens",
+      "loginEvents": "auth.login_events"
+    }
+  },
+  "authentication": {
+    "accessToken": {
+      "type": "JWT",
+      "algorithm": "HS256",
+      "issuer": "ECMS6",
+      "audience": "ECMS6-API",
+      "expiresIn": "15m",
+      "payload": {
+        "sub": "uuid do usuário",
+        "username": "string",
+        "role": "admin | operator | user",
+        "typ": "access",
+        "iss": "ECMS6",
+        "aud": "ECMS6-API",
+        "iat": "number",
+        "exp": "number"
+      }
+    },
+    "refreshToken": {
+      "type": "opaque",
+      "format": "64 caracteres hexadecimais",
+      "storage": "apenas SHA-256 (CHAR(64)) em auth.refresh_tokens",
+      "expiresInDays": 7,
+      "rotation": true,
+      "reuseDetection": "token revogado reapresentado revoga todas as sessões ativas"
+    },
+    "flow": [
+      "POST /v1/auth/register",
+      "POST /v1/auth/login",
+      "usar accessToken em Authorization: Bearer",
+      "POST /v1/auth/refresh (rotaciona)",
+      "POST /v1/auth/logout"
+    ],
+    "security": [
+      "Senhas com bcrypt (cost 12)",
+      "Refresh token nunca armazenado em claro",
+      "Rotação atômica em transação",
+      "Detecção de reuso de refresh",
+      "Lockout após 5 falhas por 15 minutos",
+      "role não é aceito no cadastro (forçado para user)"
+    ]
+  },
+  "endpoints": [
+    {
+      "id": "health.public",
+      "tags": ["health"],
+      "method": "GET",
+      "path": "/health",
+      "summary": "Health público",
+      "description": "Retorna status do serviço, uptime e timestamp. Não exige autenticação.",
+      "auth": { "type": "none" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Serviço online",
+          "schema": {
+            "type": "object",
+            "required": ["success", "service", "uptime", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "service": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "description": { "type": "string" },
+                  "version": { "type": "string" },
+                  "status": { "type": "string" }
+                }
+              },
+              "uptime": {
+                "type": "object",
+                "properties": {
+                  "seconds": { "type": "number" },
+                  "formatted": { "type": "string" }
+                }
+              },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "service": {
+              "name": "ECMS6",
+              "description": "ECMS6 Health API",
+              "version": "1.0.0",
+              "status": "online"
+            },
+            "uptime": { "seconds": 120, "formatted": "0d 0h 2m 0s" },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z", "timezone": "America/Sao_Paulo" }
+          }
+        }
+      ],
+      "errors": []
+    },
+    {
+      "id": "health.private",
+      "tags": ["health"],
+      "method": "GET",
+      "path": "/v1/api/helath",
+      "summary": "Health interno detalhado (rota legada)",
+      "description": "Rota legada com a grafia 'helath' preservada. Exige access token com scope 'health:read'. Tokens emitidos por /v1/auth/login não possuem esse scope.",
+      "auth": {
+        "type": "bearer",
+        "header": "Authorization",
+        "format": "Bearer <accessToken>",
+        "requiredScopes": ["health:read"]
+      },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Detalhes de serviço, servidor, sistema, runtime e autenticação",
+          "schema": { "$ref": "#/models/PrivateHealth" },
+          "example": {
+            "success": true,
+            "service": { "name": "ECMS6", "version": "1.0.0", "status": "online", "environment": "development" },
+            "server": { "host": "0.0.0.0", "port": 3000, "protocol": "HTTP", "pid": 1234 },
+            "system": { "platform": "linux", "architecture": "x64", "cpu": { "cores": 4 } },
+            "runtime": { "engine": "Node.js", "nodeVersion": "v22.0.0" },
+            "authentication": { "method": "JWT", "algorithm": "HS256", "subject": "uuid", "scope": "health:read" },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z", "timezone": "UTC" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Token ausente" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido ou expirado" },
+        { "status": 403, "code": "FORBIDDEN", "when": "Sem scope health:read" }
+      ]
+    },
+    {
+      "id": "auth.register",
+      "tags": ["auth"],
+      "method": "POST",
+      "path": "/v1/auth/register",
+      "summary": "Cadastrar usuário",
+      "description": "Cria usuário com role 'user' e status 'active'. O campo role enviado pelo cliente é ignorado.",
+      "auth": { "type": "none" },
+      "params": [],
+      "body": {
+        "contentType": "application/json",
+        "required": ["username", "email", "password"],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 80,
+            "pattern": "^[a-zA-Z0-9._-]{3,80}$"
+          },
+          "email": { "type": "string", "format": "email", "maxLength": 255 },
+          "password": { "type": "string", "minLength": 8, "maxBytes": 72 },
+          "displayName": { "type": "string", "maxLength": 150, "required": false }
+        },
+        "example": {
+          "username": "samuel",
+          "email": "samuel@exemplo.com",
+          "password": "SenhaForte#2026",
+          "displayName": "Samuel"
+        }
+      },
+      "responses": [
+        {
+          "status": 201,
+          "description": "Usuário criado",
+          "schema": {
+            "type": "object",
+            "required": ["success", "user"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "user": { "$ref": "#/models/User" }
+            }
+          },
+          "example": {
+            "success": true,
+            "user": {
+              "id": "6c1f8f0e-7a1a-4f0e-9c2b-1e2d3c4b5a6f",
+              "username": "samuel",
+              "email": "samuel@exemplo.com",
+              "displayName": "Samuel",
+              "role": "user",
+              "status": "active",
+              "emailVerified": false,
+              "lastLoginAt": null,
+              "createdAt": "2026-12-04T02:00:00.000Z",
+              "updatedAt": "2026-12-04T02:00:00.000Z"
+            }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 400, "code": "VALIDATION_ERROR", "when": "Campos inválidos; error.details traz field/message" },
+        { "status": 409, "code": "USER_ALREADY_EXISTS", "when": "Username ou e-mail já cadastrado" },
+        { "status": 500, "code": "INTERNAL_SERVER_ERROR", "when": "Falha interna" }
+      ]
+    },
+    {
+      "id": "auth.login",
+      "tags": ["auth"],
+      "method": "POST",
+      "path": "/v1/auth/login",
+      "summary": "Login e emissão de tokens",
+      "description": "Valida credenciais e emite access token e refresh token. Aceita username ou e-mail em identifier. Aplica lockout e registra eventos.",
+      "auth": { "type": "none" },
+      "params": [],
+      "body": {
+        "contentType": "application/json",
+        "required": ["identifier", "password"],
+        "properties": {
+          "identifier": { "type": "string", "description": "username ou e-mail" },
+          "password": { "type": "string" }
+        },
+        "example": { "identifier": "samuel", "password": "SenhaForte#2026" }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "description": "Autenticado",
+          "schema": { "$ref": "#/models/TokenPair" },
+          "example": {
+            "success": true,
+            "tokenType": "Bearer",
+            "accessToken": "<ACCESS_TOKEN>",
+            "accessTokenExpiresIn": "15m",
+            "refreshToken": "<REFRESH_TOKEN_64_HEX>",
+            "refreshTokenExpiresAt": "2026-12-11T02:00:00.000Z",
+            "user": {
+              "id": "6c1f8f0e-7a1a-4f0e-9c2b-1e2d3c4b5a6f",
+              "username": "samuel",
+              "email": "samuel@exemplo.com",
+              "displayName": "Samuel",
+              "role": "user",
+              "status": "active",
+              "emailVerified": false,
+              "lastLoginAt": null,
+              "createdAt": null,
+              "updatedAt": null
+            }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 400, "code": "VALIDATION_ERROR", "when": "identifier ou password ausente" },
+        { "status": 401, "code": "INVALID_CREDENTIALS", "when": "Credenciais inválidas" },
+        { "status": 403, "code": "ACCOUNT_DISABLED", "when": "Conta suspended/inactive" },
+        { "status": 423, "code": "ACCOUNT_LOCKED", "when": "Lockout ativo ou recém-bloqueado" },
+        { "status": 500, "code": "INTERNAL_SERVER_ERROR", "when": "Falha interna" }
+      ]
+    },
+    {
+      "id": "auth.refresh",
+      "tags": ["auth"],
+      "method": "POST",
+      "path": "/v1/auth/refresh",
+      "summary": "Renovar access token",
+      "description": "Valida o refresh token, revoga o antigo e emite um novo par (rotação). Reutilização de token revogado revoga todas as sessões do usuário.",
+      "auth": { "type": "refresh_token", "field": "refreshToken" },
+      "params": [],
+      "body": {
+        "contentType": "application/json",
+        "required": ["refreshToken"],
+        "properties": {
+          "refreshToken": { "type": "string", "length": 64 }
+        },
+        "example": { "refreshToken": "<REFRESH_TOKEN_64_HEX>" }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "description": "Novo par de tokens",
+          "schema": { "$ref": "#/models/TokenPair" },
+          "example": {
+            "success": true,
+            "tokenType": "Bearer",
+            "accessToken": "<NEW_ACCESS_TOKEN>",
+            "accessTokenExpiresIn": "15m",
+            "refreshToken": "<NEW_REFRESH_TOKEN_64_HEX>",
+            "refreshTokenExpiresAt": "2026-12-11T02:00:00.000Z",
+            "user": { "id": "uuid", "username": "samuel", "role": "user", "status": "active" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 400, "code": "VALIDATION_ERROR", "when": "refreshToken ausente" },
+        { "status": 401, "code": "INVALID_REFRESH_TOKEN", "when": "Token inexistente" },
+        { "status": 401, "code": "REFRESH_TOKEN_REUSED", "when": "Token já revogado/utilizado" },
+        { "status": 401, "code": "REFRESH_TOKEN_EXPIRED", "when": "Token expirado" },
+        { "status": 403, "code": "ACCOUNT_DISABLED", "when": "Conta indisponível" },
+        { "status": 500, "code": "INTERNAL_SERVER_ERROR", "when": "Falha interna" }
+      ]
+    },
+    {
+      "id": "auth.logout",
+      "tags": ["auth"],
+      "method": "POST",
+      "path": "/v1/auth/logout",
+      "summary": "Encerrar sessão",
+      "description": "Revoga o refresh token informado. Idempotente: token inexistente/já revogado não gera erro.",
+      "auth": { "type": "refresh_token", "field": "refreshToken" },
+      "params": [],
+      "body": {
+        "contentType": "application/json",
+        "required": ["refreshToken"],
+        "properties": {
+          "refreshToken": { "type": "string", "length": 64 }
+        },
+        "example": { "refreshToken": "<REFRESH_TOKEN_64_HEX>" }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "description": "Sessão encerrada",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "message": { "type": "string" }
+            }
+          },
+          "example": { "success": true, "message": "Sessão encerrada." }
+        }
+      ],
+      "errors": [
+        { "status": 400, "code": "VALIDATION_ERROR", "when": "refreshToken ausente" },
+        { "status": 500, "code": "INTERNAL_SERVER_ERROR", "when": "Falha interna" }
+      ]
+    },
+    {
+      "id": "auth.me",
+      "tags": ["auth"],
+      "method": "GET",
+      "path": "/v1/auth/me",
+      "summary": "Usuário autenticado",
+      "description": "Retorna o usuário do access token consultando o banco.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Usuário atual",
+          "schema": {
+            "type": "object",
+            "required": ["success", "user"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "user": { "$ref": "#/models/User" }
+            }
+          },
+          "example": {
+            "success": true,
+            "user": {
+              "id": "uuid",
+              "username": "samuel",
+              "email": "samuel@exemplo.com",
+              "displayName": "Samuel",
+              "role": "user",
+              "status": "active",
+              "emailVerified": false,
+              "lastLoginAt": "2026-12-04T02:00:00.000Z",
+              "createdAt": "2026-12-04T02:00:00.000Z",
+              "updatedAt": "2026-12-04T02:00:00.000Z"
+            }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Token ausente ou usuário inexistente/inativo" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "INTERNAL_SERVER_ERROR", "when": "Falha interna" }
+      ]
+    },
+    {
+      "id": "system.overview",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system",
+      "summary": "Visão geral do host",
+      "description": "Agrega informações do host, CPU, memória, discos, rede e metadados AWS.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Visão agregada",
+          "schema": {
+            "type": "object",
+            "required": ["success", "system", "cpu", "memory", "disks", "network", "aws", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "system": { "$ref": "#/models/SystemInfo" },
+              "cpu": { "$ref": "#/models/Cpu" },
+              "memory": { "$ref": "#/models/Memory" },
+              "disks": { "type": "array", "items": { "$ref": "#/models/Disk" } },
+              "network": { "$ref": "#/models/Network" },
+              "aws": { "$ref": "#/models/AwsMetadata" },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "system": { "hostname": "ip-10-0-0-10", "platform": "linux", "arch": "x64", "type": "Linux", "uptimeSeconds": 86400, "nodeVersion": "v22.0.0", "pid": 1234 },
+            "cpu": { "model": "Intel(R) Xeon(R)", "cores": 2, "usagePercent": 12.5, "perCore": [{ "core": 0, "usagePercent": 10.0 }], "loadAverage": { "one": 0.1, "five": 0.2, "fifteen": 0.15 } },
+            "memory": { "totalBytes": 2147483648, "usedBytes": 1073741824, "freeBytes": 1073741824, "availableBytes": 1200000000, "usagePercent": 50.0, "swap": { "totalBytes": 0, "freeBytes": 0, "usedBytes": 0, "usagePercent": 0 } },
+            "disks": [{ "filesystem": "/dev/xvda1", "mount": "/", "totalBytes": 32212254720, "usedBytes": 8053063680, "availableBytes": 24159191040, "usagePercent": 25 }],
+            "network": { "interfaces": [], "counters": [], "totals": null },
+            "aws": { "available": true, "instanceId": "i-0123456789abcdef0", "instanceType": "t3.micro", "region": "sa-east-1", "availabilityZone": "sa-east-1a" },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.cpu",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/cpu",
+      "summary": "Uso de CPU",
+      "description": "Amostra o uso de CPU. No Windows a amostra mínima é 300ms e o padrão 750ms; no Linux 50ms e padrão 200ms.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [
+        { "name": "sample", "in": "query", "type": "integer", "required": false, "min": 50, "max": 2000, "default": 200, "description": "Janela de amostragem em ms (Windows mínimo 300)" }
+      ],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Uso de CPU",
+          "schema": {
+            "type": "object",
+            "required": ["success", "cpu", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "cpu": { "$ref": "#/models/Cpu" },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "cpu": {
+              "model": "Intel(R) Xeon(R) Platinum",
+              "speedMHz": 2500,
+              "cores": 2,
+              "sampleMs": 200,
+              "usagePercent": 12.5,
+              "perCore": [{ "core": 0, "usagePercent": 10.0 }, { "core": 1, "usagePercent": 15.0 }],
+              "loadAverage": { "one": 0.1, "five": 0.2, "fifteen": 0.15 }
+            },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.memory",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/memory",
+      "summary": "Uso de memória",
+      "description": "Retorna RAM e swap. Em Linux inclui buffers/cache e MemAvailable.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Uso de memória",
+          "schema": {
+            "type": "object",
+            "required": ["success", "memory", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "memory": { "$ref": "#/models/Memory" },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "memory": {
+              "totalBytes": 2147483648,
+              "usedBytes": 1073741824,
+              "freeBytes": 1073741824,
+              "availableBytes": 1200000000,
+              "usagePercent": 50.0,
+              "buffersBytes": 52428800,
+              "cachedBytes": 104857600,
+              "swap": { "totalBytes": 0, "freeBytes": 0, "usedBytes": 0, "usagePercent": 0 }
+            },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.disk",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/disk",
+      "summary": "Uso de disco",
+      "description": "Lista filesystems e uso (Linux via df -kP; Windows via fs.statfs).",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Discos",
+          "schema": {
+            "type": "object",
+            "required": ["success", "disks", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "disks": { "type": "array", "items": { "$ref": "#/models/Disk" } },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "disks": [
+              { "filesystem": "/dev/xvda1", "mount": "/", "totalBytes": 32212254720, "usedBytes": 8053063680, "availableBytes": 24159191040, "usagePercent": 25 }
+            ],
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.ports",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/ports",
+      "summary": "Portas em escuta",
+      "description": "Lista sockets em LISTEN. Linux via ss -lntup; Windows via netstat -ano + tasklist.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Portas",
+          "schema": {
+            "type": "object",
+            "required": ["success", "ports", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "ports": { "type": "array", "items": { "$ref": "#/models/Port" } },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "ports": [
+              { "protocol": "tcp", "state": "LISTEN", "address": "0.0.0.0", "port": 22, "peer": "0.0.0.0:*", "process": "sshd", "pid": 812 },
+              { "protocol": "tcp", "state": "LISTEN", "address": "0.0.0.0", "port": 3000, "peer": "0.0.0.0:*", "process": "node", "pid": 1234 }
+            ],
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.network",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/network",
+      "summary": "Interfaces e tráfego de rede",
+      "description": "Lista interfaces/IPs e, em Linux, contadores rx/tx por interface.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Rede",
+          "schema": {
+            "type": "object",
+            "required": ["success", "network", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "network": { "$ref": "#/models/Network" },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "network": {
+              "interfaces": [
+                {
+                  "name": "eth0",
+                  "addresses": [
+                    { "address": "10.0.0.10", "family": "IPv4", "mac": "0a:1b:2c:3d:4e:5f", "internal": false, "cidr": "10.0.0.10/24" }
+                  ]
+                }
+              ],
+              "counters": [
+                { "name": "eth0", "rxBytes": 1048576, "rxPackets": 1024, "txBytes": 524288, "txPackets": 512 }
+              ],
+              "totals": { "rxBytes": 1048576, "txBytes": 524288 }
+            },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.processes",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/processes",
+      "summary": "Top processos",
+      "description": "Linux ordena por %CPU; Windows ordena por memória.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [
+        { "name": "limit", "in": "query", "type": "integer", "required": false, "min": 1, "max": 50, "default": 10 }
+      ],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Processos",
+          "schema": {
+            "type": "object",
+            "required": ["success", "processes", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "processes": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    { "$ref": "#/models/ProcessLinux" },
+                    { "$ref": "#/models/ProcessWindows" }
+                  ]
+                }
+              },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "processes": [
+              { "pid": 1234, "ppid": 1, "name": "node", "cpuPercent": 12.3, "memoryPercent": 2.1, "rssBytes": 104857600, "elapsed": "01:23:45" }
+            ],
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    },
+    {
+      "id": "system.aws",
+      "tags": ["system"],
+      "method": "GET",
+      "path": "/v1/system/aws",
+      "summary": "Metadados EC2 (IMDSv2)",
+      "description": "Consulta IMDSv2 com timeout curto e cache de 5 minutos. Fora da AWS retorna available=false.",
+      "auth": { "type": "bearer", "header": "Authorization", "format": "Bearer <accessToken>" },
+      "params": [],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "description": "Metadados AWS ou indisponibilidade",
+          "schema": {
+            "type": "object",
+            "required": ["success", "aws", "timestamp"],
+            "properties": {
+              "success": { "type": "boolean", "const": true },
+              "aws": { "$ref": "#/models/AwsMetadata" },
+              "timestamp": { "$ref": "#/models/Timestamp" }
+            }
+          },
+          "example": {
+            "success": true,
+            "aws": {
+              "available": true,
+              "instanceId": "i-0123456789abcdef0",
+              "instanceType": "t3.micro",
+              "region": "sa-east-1",
+              "availabilityZone": "sa-east-1a",
+              "publicIpv4": "203.0.113.10",
+              "privateIpv4": "10.0.0.10",
+              "amiId": "ami-0123456789abcdef0"
+            },
+            "timestamp": { "unix": 1796349000000, "iso": "2026-12-04T02:00:00.000Z" }
+          }
+        }
+      ],
+      "errors": [
+        { "status": 401, "code": "UNAUTHORIZED", "when": "Sem token" },
+        { "status": 401, "code": "INVALID_TOKEN", "when": "Token inválido/expirado" },
+        { "status": 500, "code": "SYSTEM_METRICS_ERROR", "when": "Falha na coleta" }
+      ]
+    }
+  ],
+  "models": {
+    "Timestamp": {
+      "type": "object",
+      "properties": {
+        "unix": { "type": "integer", "description": "milissegundos desde epoch" },
+        "iso": { "type": "string", "format": "date-time" },
+        "timezone": { "type": "string", "description": "presente em respostas de health" }
+      }
+    },
+    "User": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "username": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": ["string", "null"] },
+        "role": { "type": "string", "enum": ["admin", "operator", "user"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended", "locked"] },
+        "emailVerified": { "type": "boolean" },
+        "lastLoginAt": { "type": ["string", "null"], "format": "date-time" },
+        "createdAt": { "type": ["string", "null"], "format": "date-time" },
+        "updatedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "TokenPair": {
+      "type": "object",
+      "required": ["success", "tokenType", "accessToken", "accessTokenExpiresIn", "refreshToken", "refreshTokenExpiresAt", "user"],
+      "properties": {
+        "success": { "type": "boolean", "const": true },
+        "tokenType": { "type": "string", "const": "Bearer" },
+        "accessToken": { "type": "string" },
+        "accessTokenExpiresIn": { "type": "string", "example": "15m" },
+        "refreshToken": { "type": "string", "length": 64 },
+        "refreshTokenExpiresAt": { "type": "string", "format": "date-time" },
+        "user": { "$ref": "#/models/User" }
+      }
+    },
+    "PrivateHealth": {
+      "type": "object",
+      "properties": {
+        "success": { "type": "boolean", "const": true },
+        "service": { "type": "object" },
+        "server": { "type": "object" },
+        "system": { "type": "object" },
+        "runtime": { "type": "object" },
+        "uptime": { "type": "object" },
+        "authentication": { "type": "object" },
+        "timestamp": { "$ref": "#/models/Timestamp" }
+      }
+    },
+    "SystemInfo": {
+      "type": "object",
+      "properties": {
+        "hostname": { "type": "string" },
+        "platform": { "type": "string" },
+        "arch": { "type": "string" },
+        "type": { "type": "string" },
+        "release": { "type": "string" },
+        "timezone": { "type": "string" },
+        "uptimeSeconds": { "type": "number" },
+        "processUptimeSeconds": { "type": "number" },
+        "nodeVersion": { "type": "string" },
+        "pid": { "type": "integer" }
+      }
+    },
+    "Cpu": {
+      "type": "object",
+      "properties": {
+        "model": { "type": "string" },
+        "speedMHz": { "type": ["number", "null"] },
+        "cores": { "type": "integer" },
+        "sampleMs": { "type": "integer" },
+        "usagePercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "perCore": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "core": { "type": "integer" },
+              "usagePercent": { "type": "number", "minimum": 0, "maximum": 100 }
+            }
+          }
+        },
+        "loadAverage": {
+          "type": "object",
+          "properties": {
+            "one": { "type": "number" },
+            "five": { "type": "number" },
+            "fifteen": { "type": "number" }
+          }
+        }
+      }
+    },
+    "Memory": {
+      "type": "object",
+      "properties": {
+        "totalBytes": { "type": "number" },
+        "usedBytes": { "type": "number" },
+        "freeBytes": { "type": "number" },
+        "availableBytes": { "type": "number" },
+        "usagePercent": { "type": "number" },
+        "buffersBytes": { "type": "number" },
+        "cachedBytes": { "type": "number" },
+        "swap": {
+          "type": "object",
+          "properties": {
+            "totalBytes": { "type": "number" },
+            "freeBytes": { "type": "number" },
+            "usedBytes": { "type": "number" },
+            "usagePercent": { "type": "number" }
+          }
+        }
+      }
+    },
+    "Disk": {
+      "type": "object",
+      "properties": {
+        "filesystem": { "type": "string" },
+        "mount": { "type": "string" },
+        "totalBytes": { "type": "number" },
+        "usedBytes": { "type": "number" },
+        "availableBytes": { "type": "number" },
+        "usagePercent": { "type": "number" }
+      }
+    },
+    "Port": {
+      "type": "object",
+      "properties": {
+        "protocol": { "type": "string", "enum": ["tcp", "tcp6", "udp", "udp6"] },
+        "state": { "type": "string" },
+        "address": { "type": "string" },
+        "port": { "type": "integer" },
+        "peer": { "type": ["string", "null"] },
+        "process": { "type": ["string", "null"] },
+        "pid": { "type": ["integer", "null"] }
+      }
+    },
+    "Network": {
+      "type": "object",
+      "properties": {
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "addresses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "address": { "type": "string" },
+                    "family": { "type": "string" },
+                    "mac": { "type": "string" },
+                    "internal": { "type": "boolean" },
+                    "cidr": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "counters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "rxBytes": { "type": "number" },
+              "rxPackets": { "type": "number" },
+              "txBytes": { "type": "number" },
+              "txPackets": { "type": "number" }
+            }
+          }
+        },
+        "totals": {
+          "type": ["object", "null"],
+          "properties": {
+            "rxBytes": { "type": "number" },
+            "txBytes": { "type": "number" }
+          }
+        }
+      }
+    },
+    "ProcessLinux": {
+      "type": "object",
+      "properties": {
+        "pid": { "type": "integer" },
+        "ppid": { "type": "integer" },
+        "name": { "type": "string" },
+        "cpuPercent": { "type": "number" },
+        "memoryPercent": { "type": "number" },
+        "rssBytes": { "type": "number" },
+        "elapsed": { "type": "string" }
+      }
+    },
+    "ProcessWindows": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "pid": { "type": "integer" },
+        "session": { "type": "string" },
+        "sessionNumber": { "type": ["integer", "null"] },
+        "memoryBytes": { "type": "number" },
+        "status": { "type": ["string", "null"] },
+        "user": { "type": ["string", "null"] }
+      }
+    },
+    "AwsMetadata": {
+      "type": "object",
+      "properties": {
+        "available": { "type": "boolean" },
+        "reason": { "type": "string", "enum": ["unreachable", "timeout", "disabled"] },
+        "instanceId": { "type": "string" },
+        "instanceType": { "type": "string" },
+        "region": { "type": "string" },
+        "availabilityZone": { "type": "string" },
+        "publicIpv4": { "type": ["string", "null"] },
+        "privateIpv4": { "type": "string" },
+        "amiId": { "type": "string" }
+      }
+    }
+  },
+  "errorCodes": {
+    "VALIDATION_ERROR": { "http": 400, "description": "Campos inválidos; error.details contém field/message" },
+    "INVALID_JSON": { "http": 400, "description": "Corpo JSON malformado" },
+    "UNAUTHORIZED": { "http": 401, "description": "Token ausente ou usuário inexistente/inativo" },
+    "INVALID_TOKEN": { "http": 401, "description": "Access token inválido ou expirado" },
+    "INVALID_CREDENTIALS": { "http": 401, "description": "Usuário/senha inválidos" },
+    "INVALID_REFRESH_TOKEN": { "http": 401, "description": "Refresh token inexistente" },
+    "REFRESH_TOKEN_REUSED": { "http": 401, "description": "Refresh token já revogado/utilizado" },
+    "REFRESH_TOKEN_EXPIRED": { "http": 401, "description": "Refresh token expirado" },
+    "FORBIDDEN": { "http": 403, "description": "Papel ou escopo insuficiente" },
+    "ACCOUNT_DISABLED": { "http": 403, "description": "Conta suspended/inactive" },
+    "NOT_FOUND": { "http": 404, "description": "Rota inexistente; inclui path e method" },
+    "USER_ALREADY_EXISTS": { "http": 409, "description": "Username ou e-mail já cadastrado" },
+    "PAYLOAD_TOO_LARGE": { "http": 413, "description": "Corpo acima de 100kb" },
+    "ACCOUNT_LOCKED": { "http": 423, "description": "Lockout ativo ou recém-bloqueado" },
+    "INTERNAL_SERVER_ERROR": { "http": 500, "description": "Falha interna não tratada" },
+    "SYSTEM_METRICS_ERROR": { "http": 500, "description": "Falha ao coletar métricas do host" }
+  },
+  "environment": [
+    { "name": "APP_NAME", "required": false, "default": "ECMS6" },
+    { "name": "APP_VERSION", "required": false, "default": "1.0.0" },
+    { "name": "NODE_ENV", "required": false, "default": "development" },
+    { "name": "HOST", "required": false, "default": "0.0.0.0" },
+    { "name": "PORT", "required": false, "default": "3000" },
+    { "name": "DB_HOST", "required": true, "secret": false },
+    { "name": "DB_PORT", "required": true, "secret": false },
+    { "name": "DB_NAME", "required": true, "secret": false },
+    { "name": "DB_USER", "required": true, "secret": false },
+    { "name": "DB_PASSWORD", "required": true, "secret": true },
+    { "name": "DB_SCHEMA", "required": false, "default": "auth" },
+    { "name": "DB_SSL", "required": false, "default": "true" },
+    { "name": "DB_SSL_REJECT_UNAUTHORIZED", "required": false, "default": "true" },
+    { "name": "DB_SSL_CA", "required": false, "secret": false },
+    { "name": "JWT_SECRET", "required": true, "secret": true, "minLength": 32 },
+    { "name": "JWT_ISSUER", "required": false, "default": "ECMS6" },
+    { "name": "JWT_AUDIENCE", "required": false, "default": "ECMS6-API" },
+    { "name": "JWT_ACCESS_EXPIRES", "required": false, "default": "15m" },
+    { "name": "JWT_REFRESH_EXPIRES_DAYS", "required": false, "default": "7" },
+    { "name": "BCRYPT_ROUNDS", "required": false, "default": "12" },
+    { "name": "MAX_FAILED_ATTEMPTS", "required": false, "default": "5" },
+    { "name": "LOCK_MINUTES", "required": false, "default": "15" },
+    { "name": "AWS_IMDS_ENABLED", "required": false, "default": "true" },
+    { "name": "AWS_IMDS_TIMEOUT_MS", "required": false, "default": "800" }
+  ],
+  "scripts": [
+    { "name": "start", "command": "node index.js", "description": "Testa o banco e inicia a API" },
+    { "name": "dev", "command": "node --watch index.js", "description": "Modo desenvolvimento com reload" },
+    { "name": "requests", "command": "node scripts/request-suite.js", "description": "Executa a suíte e grava logs/api-requests.log" }
+  ],
+  "notes": [
+    "As rotas /v1/system reportam o host onde a API roda (a VPS em produção).",
+    "A rota /v1/api/helath preserva a grafia original de propósito e exige scope health:read.",
+    "Tokens e senhas são mascarados no log da suíte de requisições.",
+    "Para restringir /v1/system a administradores, adicione requireRole('admin') no router.",
+    "Nunca use o usuário administrativo do banco na API; use a role de aplicação."
+  ]
+}

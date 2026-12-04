@@ -1,0 +1,52 @@
+# ECMS6 API
+
+> API Express (Node.js) com autenticação JWT/PostgreSQL (schema `auth`) e métricas do host (CPU, RAM, disco, portas, rede, processos e AWS IMDSv2).
+
+Base (dev): http://localhost:3000
+Auth: `Authorization: Bearer <accessToken>`
+Content-Type: application/json
+Sucesso: `{"success":true, ...}`
+Erro: `{"success":false,"error":{"code":"...","message":"...","details":[]}}`
+
+## Arquivos
+
+- `api-routes.json` — catálogo completo e machine-readable (15 endpoints, 13 modelos, códigos de erro, env e scripts)
+- `rotas.md` — referência de rotas e erros
+- `autenticacao.md` — tokens, fluxo e segurança
+- `sistema.md` — rotas `/v1/system` e campos
+- `arquitetura.md` — estrutura e módulos
+- `configuracao.md` — variáveis de ambiente e operação
+
+## Regras essenciais
+
+- Access token: JWT HS256, 15m, issuer `ECMS6`, audience `ECMS6-API`, `typ: "access"`.
+- Refresh token: opaco (64 hex), 7 dias, rotação + detecção de reuso; banco guarda só SHA-256.
+- `role` nunca é aceito no cadastro; sempre `user`.
+- `POST /v1/auth/refresh` e `/logout` recebem `{ "refreshToken": "<64 hex>" }`.
+- `/v1/system/*` exige Bearer e reporta o host onde a API roda.
+- `/v1/api/helath` exige scope `health:read` (rota legada; grafia preservada).
+
+## Endpoints
+
+GET    /health                      pública
+GET    /v1/api/helath               Bearer + scope health:read
+POST   /v1/auth/register            pública
+POST   /v1/auth/login               pública
+POST   /v1/auth/refresh             refreshToken
+POST   /v1/auth/logout              refreshToken
+GET    /v1/auth/me                  Bearer
+GET    /v1/system                   Bearer
+GET    /v1/system/cpu?sample=200    Bearer
+GET    /v1/system/memory            Bearer
+GET    /v1/system/disk              Bearer
+GET    /v1/system/ports             Bearer
+GET    /v1/system/network           Bearer
+GET    /v1/system/processes?limit=10 Bearer
+GET    /v1/system/aws               Bearer
+
+## Fluxo mínimo
+
+1. `POST /v1/auth/login` com `{ "identifier": "<user|email>", "password": "<senha>" }`.
+2. Usar `accessToken` em `Authorization: Bearer`.
+3. `POST /v1/auth/refresh` com o `refreshToken` para renovar (rotaciona).
+4. `POST /v1/auth/logout` com o `refreshToken` para revogar.
